@@ -1,0 +1,26 @@
+{
+  "id": "/",
+  "name": "Garagem Ham Burger — Pizza Cafe POS",
+  "short_name": "Garagem POS",
+  "description": "POS Billing, Kitchen KDS, Delivery & Table Tracker, WhatsApp Orders & Reports",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#09090d",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/uploads/branding/garagem_logo_192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/uploads/branding/garagem_logo_512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

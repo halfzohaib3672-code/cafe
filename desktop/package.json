@@ -1,0 +1,11 @@
+{
+  "name": "pizza-cafe-desktop",
+  "version": "1.0.0",
+  "description": "Windows Desktop Restaurant & POS System for Pizza Cafe",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron ."
+  },
+  "author": "Google Deepmind Engineer",
+  "license": "UNLICENSED"
+}

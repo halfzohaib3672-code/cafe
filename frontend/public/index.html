@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>GARAGEM HAM BURGER — Pizza Cafe Management & POS</title>
+  <link rel="manifest" href="/manifest.webmanifest?v=20261211c">
+  <link rel="stylesheet" href="app.css?v=20261211c">
+  <link rel="icon" type="image/png" sizes="192x192" href="/uploads/branding/garagem_logo_192.png">
+  <link rel="icon" type="image/png" sizes="512x512" href="/uploads/branding/garagem_logo_512.png">
+  <link rel="apple-touch-icon" href="/uploads/branding/garagem_logo_192.png">
+</head>
+<body>
+  <div id="app">
+    <!-- Application dynamically rendered by app.js -->
+    <div style="display: flex; height: 100vh; width: 100vw; align-items: center; justify-content: center; font-family: sans-serif; background: #0f172a; color: #ffffff;">
+      <div style="text-align: center;">
+        <img src="/uploads/branding/garagem_logo_192.png" alt="Logo" style="width: 72px; height: 72px; border-radius: 14px; border: 2px solid #fbbf24; margin-bottom: 14px;">
+        <h2 style="font-size: 20px; font-weight: 700; margin-bottom: 8px; color: #fbbf24;">GARAGEM HAM BURGER</h2>
+        <p style="color: #94a3b8; font-size: 14px;">Pizza Cafe Management System — Initializing POS & Central Database...</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bilingual Translations, Inventory Studio & App Logic -->
+  <script src="translations.js?v=20261211c"></script>
+  <script src="inventoryStudio.js?v=20261211c"></script>
+  <script src="app.js?v=20261211c"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js').then((reg) => {
+          if (reg && typeof reg.update === 'function') reg.update().catch(() => {});
+        }).catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>

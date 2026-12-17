@@ -1,0 +1,87 @@
+{
+  "name": "garagem-pizza-cafe-pos",
+  "version": "2.0.0",
+  "description": "Garagem Ham Burger — Pizza Cafe Management & POS Desktop Application",
+  "main": "desktop/main.cjs",
+  "author": "Garagem Ham Burger",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "backend:start": "node backend/src/server.js",
+    "test": "node tests/master_test_suite.js && node tests/garagem_menu_test.js && node tests/server_e2e_test.js && node tests/thermal_printer_test.js && node tests/inventory_recipes_test.js",
+    "pack:win": "electron-builder --win dir --x64",
+    "build:win": "electron-builder --win nsis --x64"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2"
+  },
+  "build": {
+    "appId": "com.garagemhamburger.pizzacafepos",
+    "productName": "Garagem Ham Burger POS",
+    "directories": {
+      "output": "release",
+      "buildResources": "desktop/build"
+    },
+    "files": [
+      "package.json",
+      "desktop/**/*",
+      "backend/package.json",
+      "backend/src/**/*",
+      "backend/data/pizza_cafe_db.json",
+      "backend/storage/**/*",
+      "frontend/public/**/*",
+      "!**/*.log",
+      "!backend/data/*.bak",
+      "!backend/data/*.tmp",
+      "!backend/data/*.corrupt*",
+      "!desktop/build/**/*"
+    ],
+    "asar": false,
+    "extraResources": [
+      {
+        "from": "desktop/build/icon.png",
+        "to": "icon.png"
+      },
+      {
+        "from": "desktop/build/icon.ico",
+        "to": "icon.ico"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "desktop/build/icon.ico",
+      "artifactName": "Garagem-Ham-Burger-POS-Setup-${version}.${ext}",
+      "requestedExecutionLevel": "asInvoker",
+      "signExecutable": false
+    },
+    "nsis": {
+      "script": "desktop/build/installer.nsi",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Garagem Ham Burger POS",
+      "runAfterFinish": true,
+      "installerIcon": "desktop/build/icon.ico",
+      "uninstallerIcon": "desktop/build/icon.ico",
+      "installerHeaderIcon": "desktop/build/icon.ico",
+      "deleteAppDataOnUninstall": false
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  }
+}

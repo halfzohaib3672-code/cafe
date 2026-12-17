@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Build & release artifacts
+release/
+dist-windows/
+*.exe
+*.zip
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Backups & logs
+backups/
+backend/backups/
+*.log
+*.bak
+
+# Nested git repo
+Pizza/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
