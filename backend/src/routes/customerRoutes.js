@@ -1,6 +1,6 @@
 import express from 'express';
 import db from '../database/dbStore.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requireRole } from '../middleware/auth.js';
 
 const router = express.Router();
 
@@ -77,13 +77,13 @@ function applyKhataEntry(customer, { action, amount, notes, userId }) {
 }
 
 // GET /api/customers
-router.get('/customers', (req, res) => {
+router.get('/customers', requireAuth, (req, res) => {
   const enriched = db.data.customers.map(enrichCustomerSummary);
   return res.json({ success: true, count: enriched.length, customers: enriched });
 });
 
 // GET /api/customers/:id/ledger (Full timestamped Khata detail & previous payment info)
-router.get('/customers/:id/ledger', (req, res) => {
+router.get('/customers/:id/ledger', requireAuth, (req, res) => {
   const customer = db.data.customers.find((c) => c.id === Number(req.params.id));
   if (!customer) return res.status(404).json({ success: false, error: 'Customer not found' });
   const summaryCust = enrichCustomerSummary(customer);
@@ -96,7 +96,7 @@ router.get('/customers/:id/ledger', (req, res) => {
 });
 
 // POST /api/customers
-router.post('/customers', requireAuth, (req, res) => {
+router.post('/customers', requireAuth, requireRole(['admin', 'manager', 'cashier', 'accountant']), (req, res) => {
   const full_name = String(req.body?.full_name || '').trim();
   const phone = String(req.body?.phone || '').trim();
   const { address, customer_type, opening_balance } = req.body || {};
@@ -147,7 +147,7 @@ router.post('/customers', requireAuth, (req, res) => {
 });
 
 // POST /api/customers/:id/payment (Receive Khata credit payment)
-router.post('/customers/:id/payment', requireAuth, (req, res) => {
+router.post('/customers/:id/payment', requireAuth, requireRole(['admin', 'manager', 'cashier', 'accountant']), (req, res) => {
   const { amount, notes } = req.body;
   const customer = db.data.customers.find((c) => c.id === Number(req.params.id));
   if (!customer) return res.status(404).json({ success: false, error: 'Customer not found' });
@@ -175,7 +175,7 @@ router.post('/customers/:id/payment', requireAuth, (req, res) => {
 });
 
 // POST /api/customers/:id/khata (Unified Add Udhar, Collect Payment, or Deduct/Nikalna entry)
-router.post('/customers/:id/khata', requireAuth, (req, res) => {
+router.post('/customers/:id/khata', requireAuth, requireRole(['admin', 'manager', 'cashier', 'accountant']), (req, res) => {
   const customer = db.data.customers.find((c) => c.id === Number(req.params.id));
   if (!customer) return res.status(404).json({ success: false, error: 'Customer not found' });
 
@@ -233,7 +233,7 @@ router.post('/customers/:id/khata', requireAuth, (req, res) => {
 });
 
 // DELETE /api/customers/:id/khata/:txId (Remove/reverse a Khata transaction safely)
-router.delete('/customers/:id/khata/:txId', requireAuth, (req, res) => {
+router.delete('/customers/:id/khata/:txId', requireAuth, requireRole(['admin', 'manager']), (req, res) => {
   const customer = db.data.customers.find((c) => c.id === Number(req.params.id));
   if (!customer) return res.status(404).json({ success: false, error: 'Customer not found' });
 
@@ -266,7 +266,7 @@ router.delete('/customers/:id/khata/:txId', requireAuth, (req, res) => {
 });
 
 // DELETE /api/customers/:id
-router.delete('/customers/:id', requireAuth, (req, res) => {
+router.delete('/customers/:id', requireAuth, requireRole(['admin', 'manager']), (req, res) => {
   const idx = db.data.customers.findIndex((c) => c.id === Number(req.params.id));
   if (idx === -1) return res.status(404).json({ success: false, error: 'Customer not found' });
   const target = db.data.customers[idx];

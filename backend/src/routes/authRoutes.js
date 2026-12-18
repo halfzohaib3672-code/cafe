@@ -3,31 +3,69 @@ import jwt from 'jsonwebtoken';
 import db from '../database/dbStore.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { hashPassword, verifyPassword } from '../utils/password.js';
+import { getJwtSecret } from '../config/jwt.js';
 
 const router = express.Router();
-const JWT_SECRET = process.env.JWT_SECRET || 'pizza_cafe_secret_key_2026';
+
+// Simple in-memory brute-force rate limiter for failed logins
+const loginFailures = new Map();
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const MAX_LOGIN_FAILURES = 10;
+
+function getLoginAttemptKey(req, username) {
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+  return `${ip}:${String(username || '').trim().toLowerCase()}`;
+}
+
+function isLoginRateLimited(key) {
+  const rec = loginFailures.get(key);
+  if (!rec) return false;
+  if (Date.now() - rec.firstAt > LOGIN_WINDOW_MS) {
+    loginFailures.delete(key);
+    return false;
+  }
+  return rec.count >= MAX_LOGIN_FAILURES;
+}
+
+function recordLoginFailure(key) {
+  const now = Date.now();
+  const rec = loginFailures.get(key);
+  if (!rec || now - rec.firstAt > LOGIN_WINDOW_MS) {
+    loginFailures.set(key, { count: 1, firstAt: now });
+  } else {
+    rec.count += 1;
+  }
+}
 
 // POST /api/auth/login
 router.post('/login', (req, res) => {
-  const { username, password } = req.body;
+  const { username, password } = req.body || {};
   if (!username || !password) {
     return res.status(400).json({ success: false, error: 'Username and password are required' });
   }
 
+  const attemptKey = getLoginAttemptKey(req, username);
+  if (isLoginRateLimited(attemptKey)) {
+    return res.status(429).json({ success: false, error: 'Too many failed login attempts. Please try again in 15 minutes.' });
+  }
+
   const user = db.findUserByUsername(username);
   if (!user || user.status !== 'active') {
+    recordLoginFailure(attemptKey);
     return res.status(401).json({ success: false, error: 'Invalid username or user is deactivated' });
   }
 
   const isValid = verifyPassword(password, user.password_hash);
   if (!isValid) {
+    recordLoginFailure(attemptKey);
     return res.status(401).json({ success: false, error: 'Invalid password credentials' });
   }
 
+  loginFailures.delete(attemptKey);
   const token = jwt.sign(
-    { id: user.id, username: user.username, role: user.role },
-    JWT_SECRET,
-    { expiresIn: '7d' }
+    { id: user.id, username: user.username, role: user.role, tv: user.token_version ?? 0 },
+    getJwtSecret(),
+    { expiresIn: '24h' }
   );
 
   db.logAudit(user.id, 'USER_LOGIN', 'Auth', `User ${user.username} logged in successfully`);
@@ -60,11 +98,25 @@ router.get('/me', requireAuth, (req, res) => {
   });
 });
 
+// POST /api/auth/logout (Revoke current token)
+router.post('/logout', requireAuth, (req, res) => {
+  const user = db.findUserById(req.user.id);
+  if (user) {
+    user.token_version = (user.token_version ?? 0) + 1;
+    if (db.data.workspace_drafts && db.data.workspace_drafts[String(user.id)]) {
+      delete db.data.workspace_drafts[String(user.id)];
+    }
+    db.save({ silentSync: true });
+    db.logAudit(user.id, 'USER_LOGOUT', 'Auth', `User ${user.username} logged out`);
+  }
+  return res.json({ success: true, message: 'Logged out successfully' });
+});
+
 // PUT /api/auth/password (Change own password)
 router.put('/password', requireAuth, (req, res) => {
-  const { current_password, new_password } = req.body;
-  if (!current_password || !new_password || String(new_password).length < 4) {
-    return res.status(400).json({ success: false, error: 'Current password and new password (min 4 chars) are required' });
+  const { current_password, new_password } = req.body || {};
+  if (!current_password || !new_password || String(new_password).length < 8) {
+    return res.status(400).json({ success: false, error: 'Current password and new password (min 8 chars) are required' });
   }
 
   const user = db.findUserById(req.user.id);
@@ -73,6 +125,8 @@ router.put('/password', requireAuth, (req, res) => {
   }
 
   user.password_hash = hashPassword(new_password);
+  user.password_changed_at = new Date().toISOString();
+  user.token_version = (user.token_version ?? 0) + 1;
   db.save();
   db.logAudit(req.user.id, 'PASSWORD_CHANGE', 'Auth', `User ${user.username} changed their login password`);
   return res.json({ success: true, message: 'Password updated successfully' });
@@ -94,10 +148,10 @@ router.get('/users', requireAuth, requireRole(['admin']), (req, res) => {
 
 // POST /api/auth/users (Admin creates new staff login account)
 router.post('/users', requireAuth, requireRole(['admin']), (req, res) => {
-  const { full_name, username, password, role, email } = req.body;
+  const { full_name, username, password, role, email } = req.body || {};
   const cleanUser = String(username || '').trim();
-  if (!cleanUser || !password || String(password).length < 4) {
-    return res.status(400).json({ success: false, error: 'Username and password (min 4 chars) are required' });
+  if (!cleanUser || !password || String(password).length < 8) {
+    return res.status(400).json({ success: false, error: 'Username and password (min 8 chars) are required' });
   }
   if (db.findUserByUsername(cleanUser)) {
     return res.status(400).json({ success: false, error: `Username "${cleanUser}" already exists` });

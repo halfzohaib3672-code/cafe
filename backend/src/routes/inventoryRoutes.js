@@ -27,7 +27,7 @@ function toCsvCell(val) {
 }
 
 // GET /api/inventory/meta (Units, categories, adjustment types)
-router.get('/meta', (req, res) => {
+router.get('/meta', requireAuth, (req, res) => {
   return res.json({
     success: true,
     categories: MATERIAL_CATEGORIES,
@@ -37,13 +37,13 @@ router.get('/meta', (req, res) => {
 });
 
 // GET /api/inventory/dashboard (All 8 real KPIs + Smart Alerts)
-router.get('/dashboard', (req, res) => {
+router.get('/dashboard', requireAuth, (req, res) => {
   const summary = buildInventoryDashboardAndAlerts(db);
   return res.json({ success: true, ...summary });
 });
 
 // GET /api/inventory/ingredients (Supports search, category, filter, sort, pagination while staying compatible)
-router.get('/ingredients', (req, res) => {
+router.get('/ingredients', requireAuth, (req, res) => {
   const { search = '', category = 'all', filter = 'all', sort = 'id', dir = 'asc', page = '', limit = '' } = req.query || {};
   let list = db.getIngredients().map((ing) => enrichMaterial(db, ing));
 
@@ -120,7 +120,7 @@ router.put('/ingredients/:id', requireAuth, requireRole(['admin', 'manager', 'in
 });
 
 // GET /api/inventory/ingredients/:id/history (Details, stock ledger & cost change history)
-router.get('/ingredients/:id/history', (req, res) => {
+router.get('/ingredients/:id/history', requireAuth, (req, res) => {
   const ing = db.getIngredientById(req.params.id);
   if (!ing) return res.status(404).json({ success: false, error: 'Material not found' });
   const iid = Number(ing.id);
@@ -212,7 +212,7 @@ router.post('/ingredients/:id/image', requireAuth, requireRole(['admin', 'manage
 });
 
 // GET /api/inventory/movements (Filterable immutable movement ledger)
-router.get('/movements', (req, res) => {
+router.get('/movements', requireAuth, (req, res) => {
   const { material_id = '', movement_type = 'all', from = '', to = '', search = '', limit = '200' } = req.query || {};
   let list = [...(db.data.stock_movements || [])];
   if (material_id) list = list.filter((m) => Number(m.ingredient_id) === Number(material_id));
@@ -271,12 +271,12 @@ router.post('/adjust', requireAuth, requireRole(['admin', 'manager', 'inventory'
 });
 
 // GET /api/inventory/recipes (All configured recipes)
-router.get('/recipes', (req, res) => {
+router.get('/recipes', requireAuth, (req, res) => {
   return res.json({ success: true, recipes: db.data.recipes || [] });
 });
 
 // GET /api/inventory/recipes/catalog (Full POS Product & Size Recipe Matrix with Real Cost & Margin Analytics)
-router.get('/recipes/catalog', (req, res) => {
+router.get('/recipes/catalog', requireAuth, (req, res) => {
   const prods = db.getEnrichedProducts({ includeInactive: false });
   const catalog = [];
   for (const p of prods) {
@@ -302,7 +302,7 @@ router.get('/recipes/catalog', (req, res) => {
 });
 
 // GET /api/inventory/recipes/:productId/versions
-router.get('/recipes/:productId/versions', (req, res) => {
+router.get('/recipes/:productId/versions', requireAuth, (req, res) => {
   const pid = Number(req.params.productId);
   const sizeFilter = req.query.size ? String(req.query.size).toLowerCase() : null;
   let versions = (db.data.recipe_versions || []).filter((v) => Number(v.product_id) === pid);
@@ -333,7 +333,7 @@ router.post('/recipes/:productId/duplicate', requireAuth, requireRole(['admin', 
 });
 
 // GET /api/inventory/recipes/:productId
-router.get('/recipes/:productId', (req, res) => {
+router.get('/recipes/:productId', requireAuth, (req, res) => {
   const sizeName = req.query.size || null;
   const prod = db.getProductById(req.params.productId);
   const recipe = db.getRecipeForProduct(req.params.productId, sizeName);
@@ -364,7 +364,7 @@ router.post('/recipes/:productId', requireAuth, requireRole(['admin', 'manager']
 });
 
 // GET /api/inventory/reports (All 11 Inventory & Recipe Reports + CSV download)
-router.get('/reports', (req, res) => {
+router.get('/reports', requireAuth, requireRole(['admin', 'manager', 'inventory', 'accountant']), (req, res) => {
   const { type = 'daily_consumption', from = '', to = '', format = 'json' } = req.query || {};
   const report = generateInventoryReport(db, { type, dateFrom: from, dateTo: to });
 

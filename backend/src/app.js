@@ -2,6 +2,10 @@ import express from 'express';
 import cors from 'cors';
 import fs from 'node:fs';
 import path from 'node:path';
+import jwt from 'jsonwebtoken';
+import db from './database/dbStore.js';
+import { getJwtSecret } from './config/jwt.js';
+import { requireAuth } from './middleware/auth.js';
 import { getSyncStatus, registerClient } from './utils/syncBus.js';
 import { BUNDLED_PUBLIC_ROOT, WRITABLE_PUBLIC_ROOT, ensureWritableDirectories } from './config/paths.js';
 
@@ -58,11 +62,26 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-app.get('/api/sync/status', (req, res) => {
+app.get('/api/sync/status', requireAuth, (req, res) => {
   return res.json(getSyncStatus());
 });
 
 app.get('/api/sync/stream', (req, res) => {
+  const rawToken =
+    (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : req.headers.authorization) ||
+    req.query?.token;
+  if (!rawToken) {
+    return res.status(401).json({ success: false, error: 'Unauthorized: Access token missing' });
+  }
+  try {
+    const decoded = jwt.verify(String(rawToken), getJwtSecret());
+    const user = db.findUserById(decoded.id);
+    if (!user || user.status !== 'active' || (decoded.tv ?? 0) !== (user.token_version ?? 0)) {
+      return res.status(401).json({ success: false, error: 'Unauthorized' });
+    }
+  } catch {
+    return res.status(401).json({ success: false, error: 'Unauthorized' });
+  }
   registerClient(req, res);
 });
 

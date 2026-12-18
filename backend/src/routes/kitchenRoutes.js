@@ -1,12 +1,12 @@
 import express from 'express';
 import db from '../database/dbStore.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requireRole } from '../middleware/auth.js';
 import { toLocalDateStr } from '../utils/syncBus.js';
 
 const router = express.Router();
 
 // GET /api/kitchen/tickets
-router.get('/tickets', (req, res) => {
+router.get('/tickets', requireAuth, (req, res) => {
   const filterDate =
     req.query?.date && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
       ? req.query.date
@@ -18,7 +18,7 @@ router.get('/tickets', (req, res) => {
 });
 
 // PUT /api/kitchen/tickets/:id/status
-router.put('/tickets/:id/status', requireAuth, (req, res) => {
+router.put('/tickets/:id/status', requireAuth, requireRole(['admin', 'manager', 'kitchen', 'cashier']), (req, res) => {
   const { status } = req.body;
   if (!status) return res.status(400).json({ success: false, error: 'Status is required' });
 

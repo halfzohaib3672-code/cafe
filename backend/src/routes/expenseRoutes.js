@@ -5,15 +5,16 @@ import { requireAuth, requireRole } from '../middleware/auth.js';
 const router = express.Router();
 
 // GET /api/expenses
-router.get('/expenses', (req, res) => {
+router.get('/expenses', requireAuth, requireRole(['admin', 'manager', 'accountant']), (req, res) => {
   return res.json({ success: true, count: db.data.expenses.length, expenses: db.data.expenses });
 });
 
 // POST /api/expenses
 router.post('/expenses', requireAuth, requireRole(['admin', 'manager', 'accountant']), (req, res) => {
-  const { category_id, amount, paid_to, payment_method, description, expense_date } = req.body;
-  if (!category_id || !amount) {
-    return res.status(400).json({ success: false, error: 'category_id and amount are required' });
+  const { category_id, amount, paid_to, payment_method, description, expense_date } = req.body || {};
+  const amt = Number(amount);
+  if (!category_id || !Number.isFinite(amt) || amt <= 0) {
+    return res.status(400).json({ success: false, error: 'category_id and positive amount are required' });
   }
 
   const exp = db.createExpense(
@@ -43,12 +44,12 @@ router.delete('/expenses/:id', requireAuth, requireRole(['admin', 'manager', 'ac
 });
 
 // GET /api/expenses/categories
-router.get('/categories', (req, res) => {
+router.get('/categories', requireAuth, requireRole(['admin', 'manager', 'accountant']), (req, res) => {
   return res.json({ success: true, categories: db.data.expense_categories });
 });
 
 // GET /api/budgets
-router.get('/budgets', (req, res) => {
+router.get('/budgets', requireAuth, requireRole(['admin', 'manager', 'accountant']), (req, res) => {
   const d = new Date();
   const currentMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   const budgetsWithSpending = db.data.budgets.map((b) => {

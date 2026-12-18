@@ -40,13 +40,13 @@ function enrichEmployeeSummary(emp) {
 }
 
 // GET /api/employees
-router.get('/employees', (req, res) => {
+router.get('/employees', requireAuth, requireRole(['admin', 'manager', 'accountant']), (req, res) => {
   const enriched = (db.data.employees || []).map(enrichEmployeeSummary);
   return res.json({ success: true, count: enriched.length, employees: enriched });
 });
 
 // GET /api/employees/:id/ledger (Full Date & Time Staff Khata/Payroll History)
-router.get('/employees/:id/ledger', (req, res) => {
+router.get('/employees/:id/ledger', requireAuth, requireRole(['admin', 'manager', 'accountant']), (req, res) => {
   const emp = (db.data.employees || []).find((e) => Number(e.id) === Number(req.params.id));
   if (!emp) return res.status(404).json({ success: false, error: 'Employee not found' });
   const rec = findCurrentSalaryRecord(emp.id);
@@ -251,7 +251,7 @@ router.post('/attendance', requireAuth, requireRole(['admin', 'manager']), (req,
 });
 
 // GET /api/attendance/today
-router.get('/attendance/today', (req, res) => {
+router.get('/attendance/today', requireAuth, requireRole(['admin', 'manager', 'accountant']), (req, res) => {
   const d = new Date();
   const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const list = db.data.attendance.filter((a) => a.date === today);
@@ -269,9 +269,10 @@ router.get('/payroll/records', requireAuth, requireRole(['admin', 'manager', 'ac
 
 // POST /api/payroll/pay (Salary advance or monthly salary payment)
 router.post('/payroll/pay', requireAuth, requireRole(['admin', 'manager', 'accountant']), (req, res) => {
-  const { employee_id, amount, payment_type, notes, payment_method } = req.body;
-  if (!employee_id || !amount) {
-    return res.status(400).json({ success: false, error: 'employee_id and amount are required' });
+  const { employee_id, amount, payment_type, notes, payment_method } = req.body || {};
+  const payAmt = Number(amount);
+  if (!employee_id || !Number.isFinite(payAmt) || payAmt <= 0) {
+    return res.status(400).json({ success: false, error: 'employee_id and positive amount are required' });
   }
 
   const payment = db.paySalary({

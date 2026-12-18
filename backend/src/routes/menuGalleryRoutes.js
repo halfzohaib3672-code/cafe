@@ -17,13 +17,13 @@ const PUBLIC_GALLERY_DIR = UPLOAD_GALLERY_DIR;
 const router = express.Router();
 
 // GET /api/menu-gallery
-router.get('/menu-gallery', (req, res) => {
+router.get('/menu-gallery', requireAuth, (req, res) => {
   const posters = [...(db.data.menu_gallery || [])].sort((a, b) => a.slot - b.slot);
   return res.json({ success: true, count: posters.length, posters });
 });
 
 // GET /api/menu-gallery/:slot/download (Export / Save Poster)
-router.get('/menu-gallery/:slot/download', (req, res) => {
+router.get('/menu-gallery/:slot/download', requireAuth, (req, res) => {
   const slotNum = Number(req.params.slot);
   const poster = (db.data.menu_gallery || []).find((g) => g.slot === slotNum);
   if (!poster) return res.status(404).json({ success: false, error: 'Menu image slot not found' });

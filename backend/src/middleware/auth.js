@@ -1,7 +1,6 @@
 import jwt from 'jsonwebtoken';
 import db from '../database/dbStore.js';
-
-const JWT_SECRET = process.env.JWT_SECRET || 'pizza_cafe_secret_key_2026';
+import { getJwtSecret } from '../config/jwt.js';
 
 export const requireAuth = (req, res, next) => {
   const authHeader = req.headers.authorization;
@@ -12,10 +11,13 @@ export const requireAuth = (req, res, next) => {
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : authHeader;
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = jwt.verify(token, getJwtSecret());
     const user = db.findUserById(decoded.id);
     if (!user || user.status !== 'active') {
       return res.status(401).json({ success: false, error: 'Unauthorized: User not found or deactivated' });
+    }
+    if ((decoded.tv ?? 0) !== (user.token_version ?? 0)) {
+      return res.status(401).json({ success: false, error: 'Unauthorized: Session revoked, please log in again' });
     }
     req.user = user;
     next();

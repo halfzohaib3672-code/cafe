@@ -6,7 +6,7 @@
 window.TRANSLATIONS = {
   en: {
     app_title: "GARAGEM HAM BURGER",
-    tagline: "Pizza Cafe Management & POS",
+    tagline: "GARAGEM HAM BURGER — POS & Management",
     server_online: "Server: Online",
     server_offline: "Server: Offline",
     printer_ready: "58mm Printer: Ready",

@@ -231,7 +231,7 @@ ipcMain.handle('print-receipt', async (_event, payload = {}) => {
     let printWin = null;
     try {
       const paperWidthMm = Math.min(82, Math.max(48, Number(payload.paperWidthMm) || 58));
-      const bottomFeedMm = Math.min(10, Math.max(0, Number(payload.bottomFeedMm) || 2));
+      const bottomFeedMm = Math.min(10, Math.max(0, Number(payload.bottomFeedMm ?? 0)));
       const copies = Math.min(3, Math.max(1, Number(payload.copies) || 1));
 
       printWin = new BrowserWindow({
@@ -252,7 +252,7 @@ ipcMain.handle('print-receipt', async (_event, payload = {}) => {
       const measuredPx = await printWin.webContents.executeJavaScript(
         '(() => { const el = document.getElementById("printable-receipt-standalone") || document.body; return Math.ceil(el ? el.scrollHeight : 320); })()'
       );
-      const exactHeightMm = Math.max(42, Math.ceil((Number(measuredPx || 320) * 25.4) / 96) + bottomFeedMm + 2);
+      const exactHeightMm = Math.max(35, Math.ceil((Number(measuredPx || 240) * 25.4) / 96) + bottomFeedMm);
       const widthMicrons = Math.round(paperWidthMm * 1000);
       const heightMicrons = Math.round(exactHeightMm * 1000);
       const isVirtual = verifiedPrinter ? Boolean(verifiedPrinter.isVirtualPdf) : false;
@@ -353,9 +353,17 @@ ipcMain.handle('save-receipt-pdf', async (_event, opts = {}) => {
 
 ipcMain.handle('get-server-url', () => serverUrl);
 ipcMain.handle('set-server-url', (event, url) => {
-  serverUrl = url;
-  if (mainWindow) mainWindow.loadURL(serverUrl);
-  return { success: true, url: serverUrl };
+  try {
+    const parsed = new URL(String(url || '').trim());
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+      return { success: false, error: 'Only http:// and https:// server URLs are allowed' };
+    }
+    serverUrl = parsed.toString().replace(/\/+$/, '');
+    if (mainWindow) mainWindow.loadURL(serverUrl);
+    return { success: true, url: serverUrl };
+  } catch {
+    return { success: false, error: 'Invalid server URL' };
+  }
 });
 
 if (gotTheLock) {

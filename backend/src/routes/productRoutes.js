@@ -43,13 +43,13 @@ export function saveUploadedBase64(dataUrlOrBase64, prefixName, targetDir, publi
 }
 
 // GET /api/products/menu-summary
-router.get('/products/menu-summary', (req, res) => {
+router.get('/products/menu-summary', requireAuth, (req, res) => {
   const summary = db.getMenuSummary();
   return res.json({ success: true, summary });
 });
 
 // GET /api/products/export (CSV Export)
-router.get('/products/export', (req, res) => {
+router.get('/products/export', requireAuth, (req, res) => {
   const products = db.getEnrichedProducts({ includeInactive: true });
   const rows = [['Product ID', 'Menu Source', 'Category', 'Product Name', 'Size / Variant', 'Price (PKR)', 'Price Status', 'Is Deal', 'Deal Components', 'Active', 'Needs Review', 'Notes']];
 
@@ -100,7 +100,7 @@ router.get('/products/export', (req, res) => {
 });
 
 // GET /api/products
-router.get('/products', (req, res) => {
+router.get('/products', requireAuth, (req, res) => {
   const { category_id, menu_source, include_inactive, search } = req.query;
   let products = db.getEnrichedProducts({
     category_id: category_id || null,
@@ -122,7 +122,7 @@ router.get('/products', (req, res) => {
 });
 
 // GET /api/price-history
-router.get('/price-history', (req, res) => {
+router.get('/price-history', requireAuth, (req, res) => {
   const history = (db.data.price_history || []).map((h) => {
     const prod = db.getProductById(h.product_id);
     const user = h.changed_by ? db.findUserById(h.changed_by) : null;
@@ -136,7 +136,7 @@ router.get('/price-history', (req, res) => {
 });
 
 // GET /api/categories
-router.get('/categories', (req, res) => {
+router.get('/categories', requireAuth, (req, res) => {
   const { include_inactive, menu_source } = req.query;
   const categories = db.getCategories({
     includeInactive: include_inactive === 'true',
@@ -189,6 +189,13 @@ router.post('/products', requireAuth, requireRole(['admin', 'manager']), (req, r
   const { name, category_id, size, selling_price, cost_price, image_url, name_ur, sizes, is_deal, deal_components, description, track_stock, linked_ingredient_id } = req.body;
   if (!name || !category_id) {
     return res.status(400).json({ success: false, error: 'Product name and category are required' });
+  }
+  const hasSell = selling_price !== undefined && selling_price !== '' && selling_price !== null;
+  if (hasSell && (!Number.isFinite(Number(selling_price)) || Number(selling_price) < 0)) {
+    return res.status(400).json({ success: false, error: 'selling_price must be a non-negative number' });
+  }
+  if (cost_price !== undefined && cost_price !== '' && cost_price !== null && (!Number.isFinite(Number(cost_price)) || Number(cost_price) < 0)) {
+    return res.status(400).json({ success: false, error: 'cost_price must be a non-negative number' });
   }
 
   const newProd = db.createProduct(
@@ -256,6 +263,12 @@ router.delete('/products/:id', requireAuth, requireRole(['admin', 'manager']), (
 router.post('/products/:id/sizes', requireAuth, requireRole(['admin', 'manager']), (req, res) => {
   const { size_name, selling_price, cost_price } = req.body;
   if (!size_name) return res.status(400).json({ success: false, error: 'size_name is required' });
+  if (selling_price !== undefined && selling_price !== '' && selling_price !== null && (!Number.isFinite(Number(selling_price)) || Number(selling_price) < 0)) {
+    return res.status(400).json({ success: false, error: 'selling_price must be a non-negative number' });
+  }
+  if (cost_price !== undefined && cost_price !== '' && cost_price !== null && (!Number.isFinite(Number(cost_price)) || Number(cost_price) < 0)) {
+    return res.status(400).json({ success: false, error: 'cost_price must be a non-negative number' });
+  }
   const size = db.upsertSize(req.params.id, { size_name, selling_price, cost_price }, req.user.id);
   if (!size) return res.status(404).json({ success: false, error: 'Product not found' });
   db.logAudit(req.user.id, 'SIZE_PRICE_UPSERT', 'Menu', `Updated size ${size.size_name} = Rs. ${size.selling_price ?? 'UNSET'} on product #${req.params.id}`);
@@ -264,6 +277,13 @@ router.post('/products/:id/sizes', requireAuth, requireRole(['admin', 'manager']
 
 // PUT /api/products/:id/sizes/:sizeId
 router.put('/products/:id/sizes/:sizeId', requireAuth, requireRole(['admin', 'manager']), (req, res) => {
+  const { selling_price, cost_price } = req.body || {};
+  if (selling_price !== undefined && selling_price !== '' && selling_price !== null && (!Number.isFinite(Number(selling_price)) || Number(selling_price) < 0)) {
+    return res.status(400).json({ success: false, error: 'selling_price must be a non-negative number' });
+  }
+  if (cost_price !== undefined && cost_price !== '' && cost_price !== null && (!Number.isFinite(Number(cost_price)) || Number(cost_price) < 0)) {
+    return res.status(400).json({ success: false, error: 'cost_price must be a non-negative number' });
+  }
   const updated = db.updateSizePrice(req.params.id, req.params.sizeId, req.body, req.user.id, req.body.reason || 'Admin size edit');
   if (!updated) return res.status(404).json({ success: false, error: 'Product size not found' });
   db.logAudit(req.user.id, 'SIZE_PRICE_UPDATE', 'Menu', `Updated size #${updated.id} (${updated.size_name}) on product #${req.params.id} to Rs. ${updated.selling_price ?? 'UNSET'}`);

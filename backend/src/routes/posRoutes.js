@@ -1,14 +1,14 @@
 import express from 'express';
 import db from '../database/dbStore.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requireRole } from '../middleware/auth.js';
 import { toLocalDateStr } from '../utils/syncBus.js';
 import { buildReceiptData } from '../printing/receiptBuilder.js';
 
 const router = express.Router();
 
 // POST /api/pos/orders (Create order, deduct recipes & deal components, dispatch KDS ticket)
-router.post('/orders', requireAuth, (req, res) => {
-  const { items, order_type, table_id, guest_count, customer_id, customer_name, customer_phone, delivery_address, payment_method, amount_paid, discount, idempotency_key, event_id } = req.body;
+router.post('/orders', requireAuth, requireRole(['admin', 'manager', 'cashier']), (req, res) => {
+  const { items, order_type, table_id, guest_count, customer_id, customer_name, customer_phone, delivery_address, delivery_charges, payment_method, amount_paid, discount, idempotency_key, event_id } = req.body;
   const reqIdemKey = idempotency_key || event_id || null;
   if (reqIdemKey) {
     const existingOrder = (db.data.orders || []).find((o) => o.idempotency_key && o.idempotency_key === reqIdemKey);
@@ -37,34 +37,42 @@ router.post('/orders', requireAuth, (req, res) => {
     }
 
     const dbProd = item.product_id ? db.getProductById(item.product_id) : null;
-    let authoritativePrice = item.unit_price !== null && item.unit_price !== undefined ? Number(item.unit_price) : null;
+    if (!dbProd) {
+      return res.status(400).json({ success: false, error: `Invalid or unknown product for ${item.product_name || 'item'}` });
+    }
+    if (dbProd.is_active === false) {
+      return res.status(400).json({ success: false, error: `${dbProd.name} is archived and cannot be billed.` });
+    }
 
-    if (dbProd) {
-      if (dbProd.is_active === false) {
-        return res.status(400).json({ success: false, error: `${dbProd.name} is archived and cannot be billed.` });
+    let authoritativePrice = null;
+    const productSizes = Array.isArray(db.data.product_sizes)
+      ? db.data.product_sizes.filter((s) => s.product_id === dbProd.id)
+      : [];
+
+    if (productSizes.length > 0) {
+      const requestedSize = String(item.size || dbProd.size || '').trim().toLowerCase();
+      const dbSize = productSizes.find((s) => s.size_name.toLowerCase() === requestedSize);
+      if (!dbSize) {
+        return res.status(400).json({
+          success: false,
+          error: `Invalid size "${item.size || ''}" for ${dbProd.name}.`,
+        });
       }
-      if (item.size && Array.isArray(db.data.product_sizes)) {
-        const dbSize = db.data.product_sizes.find(
-          (s) => s.product_id === dbProd.id && s.size_name.toLowerCase() === String(item.size).toLowerCase()
-        );
-        if (dbSize) {
-          if (dbSize.selling_price === null || dbSize.selling_price === undefined || dbSize.price_status === 'unset') {
-            return res.status(400).json({
-              success: false,
-              error: `Price for ${dbProd.name} (${dbSize.size_name}) is not set yet. Ask Administrator to set its price.`,
-            });
-          }
-          authoritativePrice = Number(dbSize.selling_price);
-        }
-      } else {
-        if (dbProd.selling_price === null || dbProd.selling_price === undefined || dbProd.price_status === 'unset') {
-          return res.status(400).json({
-            success: false,
-            error: `Price for ${dbProd.name} is not set yet. Ask Administrator to set its price.`,
-          });
-        }
-        authoritativePrice = Number(dbProd.selling_price);
+      if (dbSize.selling_price === null || dbSize.selling_price === undefined || dbSize.price_status === 'unset') {
+        return res.status(400).json({
+          success: false,
+          error: `Price for ${dbProd.name} (${dbSize.size_name}) is not set yet. Ask Administrator to set its price.`,
+        });
       }
+      authoritativePrice = Number(dbSize.selling_price);
+    } else {
+      if (dbProd.selling_price === null || dbProd.selling_price === undefined || dbProd.price_status === 'unset') {
+        return res.status(400).json({
+          success: false,
+          error: `Price for ${dbProd.name} is not set yet. Ask Administrator to set its price.`,
+        });
+      }
+      authoritativePrice = Number(dbProd.selling_price);
     }
 
     if (authoritativePrice === null || Number.isNaN(authoritativePrice) || authoritativePrice < 0) {
@@ -87,13 +95,31 @@ router.post('/orders', requireAuth, (req, res) => {
     });
   }
 
-  const discountAmount = Math.max(0, Number(discount) || 0);
+  if (discount !== undefined && discount !== null && discount !== '' && (Number.isNaN(Number(discount)) || Number(discount) < 0)) {
+    return res.status(400).json({ success: false, error: 'Discount must be a non-negative number' });
+  }
+  const discountAmount = Math.min(subtotal, Math.max(0, Number(discount) || 0));
   const taxableAmount = Math.max(0, subtotal - discountAmount);
   const tax = 0;
-  const deliveryCharges = order_type === 'delivery' ? 150 : 0;
+  let deliveryCharges = 0;
+  if (order_type === 'delivery') {
+    const hasDeliveryInput = delivery_charges !== undefined && delivery_charges !== null && delivery_charges !== '';
+    if (hasDeliveryInput) {
+      const dcNum = Number(delivery_charges);
+      if (!Number.isFinite(dcNum) || dcNum < 0) {
+        return res.status(400).json({ success: false, error: 'delivery_charges must be a non-negative number' });
+      }
+      deliveryCharges = Math.round(dcNum * 100) / 100;
+    } else {
+      deliveryCharges = Math.max(0, Number(db.data.app_settings?.delivery_charges ?? 150) || 0);
+    }
+  }
   const grandTotal = Math.round((taxableAmount + deliveryCharges) * 10) / 10;
 
   const hasPaidInput = amount_paid !== undefined && amount_paid !== null && amount_paid !== '';
+  if (hasPaidInput && (!Number.isFinite(Number(amount_paid)) || Number(amount_paid) < 0)) {
+    return res.status(400).json({ success: false, error: 'amount_paid must be a non-negative number' });
+  }
   const paid = payment_method === 'credit' && !hasPaidInput ? 0 : (hasPaidInput ? Number(amount_paid) : grandTotal);
   const remaining = Math.max(0, Number((grandTotal - paid).toFixed(2)));
   const change = Math.max(0, Number((paid - grandTotal).toFixed(2)));
@@ -154,7 +180,7 @@ router.post('/orders', requireAuth, (req, res) => {
 });
 
 // GET /api/pos/orders
-router.get('/orders', (req, res) => {
+router.get('/orders', requireAuth, (req, res) => {
   const filterDate =
     req.query?.date && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
       ? req.query.date
@@ -166,7 +192,7 @@ router.get('/orders', (req, res) => {
 });
 
 // GET /api/pos/orders/:id
-router.get('/orders/:id', (req, res) => {
+router.get('/orders/:id', requireAuth, (req, res) => {
   const order = db.getOrderById(req.params.id);
   if (!order) return res.status(404).json({ success: false, error: 'Order not found' });
   return res.json({ success: true, order });
@@ -200,11 +226,11 @@ function handleCancelOrRefundOrder(req, res) {
 }
 
 // POST /api/pos/orders/:id/cancel & POST /api/pos/orders/:id/refund
-router.post('/orders/:id/cancel', requireAuth, handleCancelOrRefundOrder);
-router.post('/orders/:id/refund', requireAuth, handleCancelOrRefundOrder);
+router.post('/orders/:id/cancel', requireAuth, requireRole(['admin', 'manager']), handleCancelOrRefundOrder);
+router.post('/orders/:id/refund', requireAuth, requireRole(['admin', 'manager']), handleCancelOrRefundOrder);
 
 // POST /api/pos/orders/:id/partial-return (Return or reduce part of an active order with wastage or stock restore)
-router.post('/orders/:id/partial-return', requireAuth, (req, res) => {
+router.post('/orders/:id/partial-return', requireAuth, requireRole(['admin', 'manager']), (req, res) => {
   const order = db.getOrderById(req.params.id);
   if (!order) return res.status(404).json({ success: false, error: 'Order not found' });
   if (order.order_status === 'cancelled') return res.status(400).json({ success: false, error: 'Cancelled order cannot be partially returned' });
@@ -216,11 +242,52 @@ router.post('/orders/:id/partial-return', requireAuth, (req, res) => {
     return res.status(400).json({ success: false, error: 'Invalid item_index or return_qty' });
   }
 
+  const prevGrandTotal = Number(order.grand_total || 0);
   const returnAmount = Number((qtyToReturn * Number(targetItem.unit_price || 0)).toFixed(2));
   targetItem.quantity = Number((Number(targetItem.quantity) - qtyToReturn).toFixed(3));
   targetItem.subtotal = Number((targetItem.quantity * Number(targetItem.unit_price || 0)).toFixed(2));
   order.subtotal = Number((order.items || []).reduce((s, it) => s + Number(it.subtotal || 0), 0).toFixed(2));
   order.grand_total = Math.max(0, Number((order.subtotal - Number(order.discount || 0) + Number(order.delivery_charges || 0)).toFixed(2)));
+  const returnDelta = Math.max(0, Number((prevGrandTotal - order.grand_total).toFixed(2)));
+
+  // Synchronize remaining_balance, Khata balance, amount_paid, and active cash drawer session
+  let leftoverDelta = returnDelta;
+  if (leftoverDelta > 0 && Number(order.remaining_balance || 0) > 0) {
+    const balReduce = Math.min(Number(order.remaining_balance || 0), leftoverDelta);
+    order.remaining_balance = Number((Number(order.remaining_balance) - balReduce).toFixed(2));
+    leftoverDelta = Number((leftoverDelta - balReduce).toFixed(2));
+    if (order.customer_id && balReduce > 0) {
+      const cust = (db.data.customers || []).find((c) => Number(c.id) === Number(order.customer_id));
+      if (cust) {
+        const prevBal = Number(cust.current_balance || 0);
+        const dec = Math.min(prevBal, balReduce);
+        if (dec > 0) {
+          cust.current_balance = Number((prevBal - dec).toFixed(2));
+          db.addKhataTransaction({
+            customerId: cust.id,
+            customerName: cust.full_name,
+            type: 'payment_subtract',
+            amount: dec,
+            previousBalance: prevBal,
+            newBalance: cust.current_balance,
+            notes: `Partial Return (#${order.invoice_number}): ${targetItem.product_name}`,
+            orderId: order.id,
+            invoiceNumber: order.invoice_number,
+            userId: req.user.id,
+          });
+        }
+      }
+    }
+  }
+  if (leftoverDelta > 0 && Number(order.amount_paid || 0) > 0) {
+    const paidReduce = Math.min(Number(order.amount_paid || 0), leftoverDelta);
+    order.amount_paid = Number((Number(order.amount_paid) - paidReduce).toFixed(2));
+    const activeSession = db.getActiveCashSession();
+    if (activeSession && String(order.payment_method || '').toLowerCase() === 'cash') {
+      activeSession.expected_cash = Math.max(0, Number(((activeSession.expected_cash || 0) - paidReduce).toFixed(2)));
+    }
+  }
+  order.payment_status = order.remaining_balance > 0 ? (order.amount_paid > 0 ? 'partial' : 'unpaid') : 'paid';
   order.partial_returns = order.partial_returns || [];
   order.partial_returns.push({
     product_name: targetItem.product_name,
@@ -246,7 +313,9 @@ router.post('/orders/:id/partial-return', requireAuth, (req, res) => {
           order.id,
           req.user.id
         );
-      } catch {}
+      } catch (err) {
+        console.error('Partial return recipe stock update error:', err?.message || err);
+      }
     }
   } else if (prod && prod.track_stock && prod.linked_ingredient_id) {
     try {
@@ -258,7 +327,9 @@ router.post('/orders/:id/partial-return', requireAuth, (req, res) => {
         order.id,
         req.user.id
       );
-    } catch {}
+    } catch (err) {
+      console.error('Partial return product stock update error:', err?.message || err);
+    }
   }
 
   db.save();
@@ -267,7 +338,7 @@ router.post('/orders/:id/partial-return', requireAuth, (req, res) => {
 });
 
 // PUT /api/pos/orders/:id/payment (Switch payment method after placing order: Cash / JazzCash / EasyPaisa / Card / Online / Credit)
-router.put('/orders/:id/payment', requireAuth, (req, res) => {
+router.put('/orders/:id/payment', requireAuth, requireRole(['admin', 'manager', 'cashier']), (req, res) => {
   const { payment_method, customer_id, customer_name, customer_phone } = req.body || {};
   const result = db.updateOrderPaymentMethod(req.params.id, payment_method, req.user.id, {
     customer_id,
@@ -300,11 +371,11 @@ router.put('/orders/:id/payment', requireAuth, (req, res) => {
 });
 
 // Hold & Resume Orders
-router.get('/held', (req, res) => {
+router.get('/held', requireAuth, (req, res) => {
   return res.json({ success: true, held_orders: db.data.held_orders || [] });
 });
 
-router.post('/hold', requireAuth, (req, res) => {
+router.post('/hold', requireAuth, requireRole(['admin', 'manager', 'cashier']), (req, res) => {
   if (!Array.isArray(db.data.held_orders)) db.data.held_orders = [];
   const nextId = db.data.held_orders.length ? Math.max(...db.data.held_orders.map((h) => h.id)) + 1 : 1;
   const held = {
@@ -319,14 +390,14 @@ router.post('/hold', requireAuth, (req, res) => {
   return res.status(201).json({ success: true, held });
 });
 
-router.delete('/held/:id', requireAuth, (req, res) => {
+router.delete('/held/:id', requireAuth, requireRole(['admin', 'manager', 'cashier']), (req, res) => {
   db.data.held_orders = (db.data.held_orders || []).filter((h) => h.id !== Number(req.params.id));
   db.save();
   return res.json({ success: true });
 });
 
 // GET /api/pos/receipt/:id (58mm Thermal Printer Payload)
-router.get('/receipt/:id', (req, res) => {
+router.get('/receipt/:id', requireAuth, (req, res) => {
   const order = db.getOrderById(req.params.id);
   if (!order) return res.status(404).json({ success: false, error: 'Order not found' });
 

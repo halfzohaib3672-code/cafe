@@ -11,6 +11,7 @@ dist-windows/
 .env
 .env.local
 .env.*.local
+.jwt_secret
 
 # Backups & logs
 backups/

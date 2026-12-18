@@ -82,13 +82,13 @@ function applySupplierLedgerEntry(supplier, { action, amount, paymentMethod = 'c
 }
 
 // GET /api/purchases
-router.get('/purchases', (req, res) => {
+router.get('/purchases', requireAuth, requireRole(['admin', 'manager', 'inventory', 'accountant']), (req, res) => {
   const purchases = db.getPurchases();
   return res.json({ success: true, count: purchases.length, purchases });
 });
 
 // GET /api/purchases/receipts (GRN history)
-router.get('/purchases/receipts', (req, res) => {
+router.get('/purchases/receipts', requireAuth, requireRole(['admin', 'manager', 'inventory', 'accountant']), (req, res) => {
   return res.json({ success: true, receipts: db.data.purchase_receipts || [] });
 });
 
@@ -121,6 +121,9 @@ router.post('/purchases', requireAuth, requireRole(['admin', 'manager', 'invento
   const transNum = Math.max(0, Number(transport_cost) || 0);
   const computedTotal = Math.max(0, Number((itemsSum - discNum + taxNum + transNum).toFixed(2)));
   const total = total_amount !== undefined && total_amount !== '' ? Number(total_amount) : computedTotal;
+  if (!Number.isFinite(total) || total < 0) {
+    return res.status(400).json({ success: false, error: 'total_amount must be a valid non-negative number' });
+  }
   const paid = Math.max(0, Number(paid_amount) || 0);
   const remaining = Math.max(0, Number((total - paid).toFixed(2)));
 
@@ -249,13 +252,13 @@ router.post('/purchases/:id/return', requireAuth, requireRole(['admin', 'manager
 });
 
 // GET /api/suppliers
-router.get('/suppliers', (req, res) => {
+router.get('/suppliers', requireAuth, requireRole(['admin', 'manager', 'inventory', 'accountant']), (req, res) => {
   const enriched = (db.data.suppliers || []).map(enrichSupplierSummary);
   return res.json({ success: true, count: enriched.length, suppliers: enriched });
 });
 
 // GET /api/suppliers/:id/ledger (Full timestamped Supplier Purchases & Payments History)
-router.get('/suppliers/:id/ledger', (req, res) => {
+router.get('/suppliers/:id/ledger', requireAuth, requireRole(['admin', 'manager', 'inventory', 'accountant']), (req, res) => {
   const supplier = (db.data.suppliers || []).find((s) => Number(s.id) === Number(req.params.id));
   if (!supplier) return res.status(404).json({ success: false, error: 'Supplier not found' });
   const transactions = getSupplierTransactionsMerged(db, supplier.id);

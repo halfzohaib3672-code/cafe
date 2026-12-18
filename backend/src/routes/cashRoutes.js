@@ -1,17 +1,17 @@
 import express from 'express';
 import db from '../database/dbStore.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requireRole } from '../middleware/auth.js';
 
 const router = express.Router();
 
 // GET /api/cash/active
-router.get('/active', (req, res) => {
+router.get('/active', requireAuth, (req, res) => {
   const session = db.getActiveCashSession();
   return res.json({ success: true, session });
 });
 
 // POST /api/cash/open
-router.post('/open', requireAuth, (req, res) => {
+router.post('/open', requireAuth, requireRole(['admin', 'manager', 'cashier']), (req, res) => {
   if (db.getActiveCashSession()) {
     return res.status(400).json({ success: false, error: 'A cash drawer shift is already open' });
   }
@@ -26,10 +26,11 @@ router.post('/open', requireAuth, (req, res) => {
 });
 
 // POST /api/cash/close
-router.post('/close', requireAuth, (req, res) => {
-  const { session_id, closing_cash, notes } = req.body;
-  if (!session_id || closing_cash === undefined) {
-    return res.status(400).json({ success: false, error: 'session_id and closing_cash are required' });
+router.post('/close', requireAuth, requireRole(['admin', 'manager', 'cashier']), (req, res) => {
+  const { session_id, closing_cash, notes } = req.body || {};
+  const closingAmt = Number(closing_cash);
+  if (!session_id || closing_cash === undefined || Number.isNaN(closingAmt) || closingAmt < 0) {
+    return res.status(400).json({ success: false, error: 'session_id and non-negative closing_cash are required' });
   }
 
   const closed = db.closeCashSession(session_id, closing_cash, notes);

@@ -1,9 +1,54 @@
 import express from 'express';
 import db from '../database/dbStore.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requireRole } from '../middleware/auth.js';
 import { toLocalDateStr } from '../utils/syncBus.js';
+import { calculateRecipeCostAnalytics } from '../inventory/inventoryService.js';
 
 const router = express.Router();
+
+function calculateOrdersRealCOGS(orders = []) {
+  const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  const orderStockCost = new Map();
+  for (const m of db.data.stock_movements || []) {
+    if (m.movement_type === 'order_deduction' && m.reference_id) {
+      const oid = Number(m.reference_id);
+      orderStockCost.set(oid, (orderStockCost.get(oid) || 0) + Math.abs(Number(m.total_cost || 0)));
+    }
+  }
+
+  let totalCogs = 0;
+  for (const o of orders) {
+    if (o.order_status === 'cancelled' || o.payment_status === 'refunded') continue;
+    const deductedCost = orderStockCost.get(Number(o.id)) || 0;
+    if (deductedCost > 0) {
+      totalCogs += deductedCost;
+      continue;
+    }
+    for (const it of o.items || []) {
+      const qty = Math.max(0, Number(it.quantity || 0));
+      if (!qty) continue;
+      const prod = it.product_id ? db.getProductById(it.product_id) : null;
+      let unitCost = 0;
+      if (prod) {
+        const recAnalytics = calculateRecipeCostAnalytics(db, prod, it.size || null);
+        if (recAnalytics && Number(recAnalytics.ingredient_cost) > 0) {
+          unitCost = Number(recAnalytics.ingredient_cost);
+        } else {
+          const sz = it.size && Array.isArray(db.data.product_sizes)
+            ? db.data.product_sizes.find((s) => s.product_id === prod.id && s.size_name.toLowerCase() === String(it.size).toLowerCase())
+            : null;
+          if (sz && Number(sz.cost_price) > 0) {
+            unitCost = Number(sz.cost_price);
+          } else if (Number(prod.cost_price) > 0) {
+            unitCost = Number(prod.cost_price);
+          }
+        }
+      }
+      totalCogs += unitCost * qty;
+    }
+  }
+  return round2(totalCogs);
+}
 
 function normalizePeriodParams(query = {}) {
   const today = toLocalDateStr();
@@ -176,13 +221,13 @@ function summarizeDailyActivity(targetQuery = {}) {
 }
 
 // GET /api/reports/daily-activity?date=YYYY-MM-DD&mode=day|month|all&month=YYYY-MM
-router.get('/daily-activity', (req, res) => {
+router.get('/daily-activity', requireAuth, (req, res) => {
   const summary = summarizeDailyActivity(req.query);
   return res.json({ success: true, activity: summary });
 });
 
 // GET /api/reports/period-records (Complete Date / Month / Range Audit Explorer)
-router.get('/period-records', (req, res) => {
+router.get('/period-records', requireAuth, requireRole(['admin', 'manager', 'accountant']), (req, res) => {
   const period = normalizePeriodParams(req.query);
   const daily = summarizeDailyActivity(period);
 
@@ -262,14 +307,13 @@ router.get('/period-records', (req, res) => {
   const expensesTotal = round2(expenses.reduce((s, e) => s + (Number(e.amount) || 0), 0));
   const salaryPaymentsTotal = round2(salaryPayments.reduce((s, sp) => s + (Number(sp.amount) || 0), 0));
 
-  const cogs = Math.round(totalRevenue * 0.44);
-  const grossProfit = round2(totalRevenue - cogs);
-  const netProfit = round2(grossProfit - expensesTotal - salaryPaymentsTotal);
-  const netCashFlow = round2(totalRevenue - purchasesPaid - supplierPaymentsTotal - expensesTotal - salaryPaymentsTotal);
-
   const ordersAll = [...daily.delivery.orders, ...daily.dine_in.orders, ...daily.takeaway.orders].sort(
     (a, b) => new Date(b.created_at) - new Date(a.created_at)
   );
+  const cogs = calculateOrdersRealCOGS(ordersAll);
+  const grossProfit = round2(totalRevenue - cogs);
+  const netProfit = round2(grossProfit - expensesTotal - salaryPaymentsTotal);
+  const netCashFlow = round2(totalRevenue - purchasesPaid - supplierPaymentsTotal - expensesTotal - salaryPaymentsTotal);
 
   return res.json({
     success: true,
@@ -320,7 +364,7 @@ router.get('/period-records', (req, res) => {
 });
 
 // GET /api/reports/dashboard
-router.get('/dashboard', (req, res) => {
+router.get('/dashboard', requireAuth, requireRole(['admin', 'manager', 'accountant']), (req, res) => {
   const today = toLocalDateStr();
   const daily = summarizeDailyActivity(today);
 
@@ -332,15 +376,19 @@ router.get('/dashboard', (req, res) => {
     .filter((p) => toLocalDateStr(p.purchase_date || p.created_at) === today)
     .reduce((sum, p) => sum + Number(p.total_amount), 0);
 
-  // Today Expenses
+  // Today Expenses & Salaries
   const todayExpenses = db.data.expenses
     .filter((e) => toLocalDateStr(e.expense_date || e.created_at) === today)
     .reduce((sum, e) => sum + Number(e.amount), 0);
+  const todaySalaries = (db.data.salary_payments || [])
+    .filter((sp) => toLocalDateStr(sp.payment_date || sp.created_at) === today)
+    .reduce((sum, sp) => sum + Number(sp.amount || 0), 0);
 
-  // Cost of Goods Sold (estimated at ~45% of sales based on recipe margins)
-  const todayCOGS = Math.round(todaySales * 0.45);
-  const todayGrossProfit = Math.round(todaySales - todayCOGS);
-  const todayNetProfit = Math.round(todayGrossProfit - todayExpenses);
+  // Real Cost of Goods Sold (from stock deductions, configured recipes, or product cost_price)
+  const todayActiveOrders = [...daily.delivery.orders, ...daily.dine_in.orders, ...daily.takeaway.orders];
+  const todayCOGS = calculateOrdersRealCOGS(todayActiveOrders);
+  const todayGrossProfit = Math.round((todaySales - todayCOGS) * 100) / 100;
+  const todayNetProfit = Math.round((todayGrossProfit - todayExpenses - todaySalaries) * 100) / 100;
 
   // Counts & Stock
   const totalCustomers = db.data.customers.length;
@@ -416,12 +464,12 @@ router.get('/dashboard', (req, res) => {
 });
 
 // GET /api/reports/day/current (Daily Start/Close Status & Separate Per-Day Ledger History)
-router.get('/day/current', (req, res) => {
+router.get('/day/current', requireAuth, (req, res) => {
   return res.json({ success: true, ...db.getDayOverview() });
 });
 
 // POST /api/reports/day/start (Explicitly Start / Open Today's Fresh Day Book)
-router.post('/day/start', requireAuth, (req, res) => {
+router.post('/day/start', requireAuth, requireRole(['admin', 'manager', 'cashier']), (req, res) => {
   const { opening_cash = 0, notes = '' } = req.body || {};
   const day = db.startBusinessDay({
     openingCash: Number(opening_cash) || 0,
@@ -433,7 +481,7 @@ router.post('/day/start', requireAuth, (req, res) => {
 });
 
 // POST /api/reports/day/close (Din Khatam — Freeze Today Summary, Close Shift, Archive KDS & Reset Tables)
-router.post('/day/close', requireAuth, (req, res) => {
+router.post('/day/close', requireAuth, requireRole(['admin', 'manager', 'cashier']), (req, res) => {
   const { closing_cash, notes = '' } = req.body || {};
   const closedDay = db.closeBusinessDay({
     closingCash: closing_cash !== undefined && closing_cash !== '' ? Number(closing_cash) : null,
@@ -445,24 +493,26 @@ router.post('/day/close', requireAuth, (req, res) => {
 });
 
 // POST /api/reports/day/reopen (Reopen Today's Closed Business Day)
-router.post('/day/reopen', requireAuth, (req, res) => {
+router.post('/day/reopen', requireAuth, requireRole(['admin', 'manager']), (req, res) => {
   const day = db.reopenBusinessDay(req.user);
   db.logAudit(req.user.id, 'DAY_REOPEN', 'DayBook', `Reopened business day ${day.business_date}`);
   return res.json({ success: true, message: 'Aaj ka din dubara open ho gaya', ...db.getDayOverview(), day });
 });
 
 // GET /api/reports/profit-loss
-router.get('/profit-loss', (req, res) => {
+router.get('/profit-loss', requireAuth, requireRole(['admin', 'manager', 'accountant']), (req, res) => {
   const currentMonth = new Date().toISOString().slice(0, 7);
-  const allOrders = db.data.orders;
-  const totalRevenue = allOrders.reduce((sum, o) => sum + Number(o.grand_total), 0);
-  const totalCOGS = Math.round(totalRevenue * 0.44); // Ingredients & packaging
-  const grossProfit = totalRevenue - totalCOGS;
+  const activeOrders = (db.data.orders || []).filter(
+    (o) => o.order_status !== 'cancelled' && o.payment_status !== 'refunded'
+  );
+  const totalRevenue = Math.round(activeOrders.reduce((sum, o) => sum + (Number(o.grand_total) || 0), 0) * 100) / 100;
+  const totalCOGS = calculateOrdersRealCOGS(activeOrders);
+  const grossProfit = Math.round((totalRevenue - totalCOGS) * 100) / 100;
 
   const totalExpenses = db.data.expenses.reduce((sum, e) => sum + Number(e.amount), 0);
   const totalSalaries = db.data.salary_payments.reduce((sum, s) => sum + Number(s.amount), 0);
   const totalOperatingCosts = totalExpenses + totalSalaries;
-  const netProfit = grossProfit - totalOperatingCosts;
+  const netProfit = Math.round((grossProfit - totalOperatingCosts) * 100) / 100;
 
   return res.json({
     success: true,

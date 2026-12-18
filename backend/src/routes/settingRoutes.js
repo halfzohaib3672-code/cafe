@@ -51,9 +51,14 @@ function collectMediaAssets() {
 }
 
 function restoreMediaAssets(assets = []) {
+  const allowedPrefixes = ['uploads/menu-gallery/', 'uploads/branding/', 'uploads/products/'];
+  const resolvedRoot = path.resolve(PUBLIC_ROOT);
   for (const asset of assets) {
-    if (!asset.rel_public_path || !asset.data_base64) continue;
-    const targetPublic = path.join(PUBLIC_ROOT, asset.rel_public_path);
+    if (!asset?.rel_public_path || !asset?.data_base64) continue;
+    const normRel = String(asset.rel_public_path).replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!allowedPrefixes.some((p) => normRel.startsWith(p))) continue;
+    const targetPublic = path.resolve(resolvedRoot, normRel);
+    if (!targetPublic.startsWith(resolvedRoot + path.sep)) continue;
     fs.mkdirSync(path.dirname(targetPublic), { recursive: true });
     const buf = Buffer.from(asset.data_base64, 'base64');
     fs.writeFileSync(targetPublic, buf);
@@ -63,21 +68,45 @@ function restoreMediaAssets(assets = []) {
   }
 }
 
+const ALLOWED_SETTINGS_KEYS = new Set([
+  'cafe_name', 'cafe_name_ur', 'tagline', 'address', 'phone', 'email', 'website',
+  'currency', 'tax_percent', 'delivery_charges', 'menu_brand_name', 'menu_brand_tagline',
+  'whatsapp_number', 'whatsapp_auto_send', 'whatsapp_include_prices',
+  'printer_name', 'printer_paper_width', 'printer_page_mode', 'printer_custom_width_mm',
+  'printable_width_mm', 'printer_margin_mm', 'printer_margin_top_mm', 'printer_margin_right_mm',
+  'printer_margin_bottom_mm', 'printer_margin_left_mm', 'printer_bottom_padding_mm',
+  'printer_scale_pct', 'printer_color_mode', 'printer_density', 'print_method',
+  'receipt_language_mode', 'printer_font_weight', 'printer_font_size', 'printer_heading_size',
+  'printer_line_height', 'printer_font_family', 'printer_copies', 'printer_logo_size',
+  'printer_header_note', 'printer_footer_text', 'receipt_title_top', 'receipt_title_bottom',
+  'receipt_subtitle', 'receipt_custom_fields', 'printer_show_logo', 'printer_show_address',
+  'printer_show_datetime', 'printer_show_order_type', 'printer_show_cashier',
+  'printer_show_customer', 'printer_show_walkin', 'printer_show_customer_phone',
+  'printer_show_deal_items', 'printer_show_payment', 'printer_auto_fit_height',
+  'printer_compact_mode', 'auto_cut', 'auto_print_after_order', 'escpos_cut_verified',
+  'escpos_density_verified', 'auto_print_receipt', 'auto_print_kitchen',
+]);
+
 // GET /api/settings
-router.get('/settings', (req, res) => {
+router.get('/settings', requireAuth, (req, res) => {
   return res.json({ success: true, settings: db.data.app_settings });
 });
 
 // PUT /api/settings
 router.put('/settings', requireAuth, requireRole(['admin']), (req, res) => {
-  Object.assign(db.data.app_settings, req.body);
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  for (const [k, v] of Object.entries(body)) {
+    if (ALLOWED_SETTINGS_KEYS.has(k)) {
+      db.data.app_settings[k] = v;
+    }
+  }
   db.save();
   db.logAudit(req.user.id, 'SETTINGS_UPDATE', 'Settings', 'Updated restaurant branding, tax, or printer configuration');
   return res.json({ success: true, message: 'Settings saved successfully', settings: db.data.app_settings });
 });
 
 // PUT /api/settings/whatsapp (Configure saved WhatsApp order number & auto-send preference)
-router.put('/settings/whatsapp', requireAuth, (req, res) => {
+router.put('/settings/whatsapp', requireAuth, requireRole(['admin', 'manager']), (req, res) => {
   const { whatsapp_number, whatsapp_auto_send, whatsapp_include_prices } = req.body;
   if (whatsapp_number !== undefined) {
     db.data.app_settings.whatsapp_number = String(whatsapp_number || '').trim();
@@ -99,7 +128,7 @@ router.put('/settings/whatsapp', requireAuth, (req, res) => {
 });
 
 // PUT /api/settings/printer (Full Thermal & Standard Receipt Printer Settings)
-router.put('/settings/printer', requireAuth, (req, res) => {
+router.put('/settings/printer', requireAuth, requireRole(['admin', 'manager']), (req, res) => {
   const b = req.body || {};
   const validWidths = ['58mm', '72mm', '80mm', 'A4', 'custom'];
   const validPageModes = ['sheet', 'thermal_roll'];
@@ -210,7 +239,7 @@ router.post('/settings/logo', requireAuth, requireRole(['admin']), (req, res) =>
     mime = match[1];
     rawBase64 = match[2];
   }
-  const extMap = { 'image/webp': 'webp', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/svg+xml': 'svg' };
+  const extMap = { 'image/webp': 'webp', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/jpg': 'jpg' };
   const ext = extMap[mime.toLowerCase()];
   if (!ext) return res.status(400).json({ success: false, error: 'Unsupported logo image format' });
 
@@ -363,7 +392,7 @@ router.get('/backups', requireAuth, requireRole(['admin']), (req, res) => {
 });
 
 // GET /api/network-info (Live Local / Wi-Fi Shareable Links)
-router.get('/network-info', (req, res) => {
+router.get('/network-info', requireAuth, (req, res) => {
   const port = Number(process.env.PORT || 5000);
   const ifs = os.networkInterfaces();
   const lanUrls = [];

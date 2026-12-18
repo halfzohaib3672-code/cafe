@@ -14,8 +14,18 @@
     return `${y}-${m}-${day}`;
   }
 
+  function getEffectiveDeliveryFee() {
+    if (state.orderType !== 'delivery') return 0;
+    const raw = state.deliveryCharges !== null && state.deliveryCharges !== undefined
+      ? state.deliveryCharges
+      : (state.settings?.delivery_charges ?? 150);
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : 0;
+  }
+
   const state = {
     token: localStorage.getItem('pizza_token') || null,
+    deliveryCharges: null,
     user: JSON.parse(localStorage.getItem('pizza_user') || 'null'),
     lang: localStorage.getItem('pizza_lang') || 'en',
     sidebarCollapsed: localStorage.getItem('pizza_sidebar_collapsed') === 'true',
@@ -30,11 +40,11 @@
       printer_custom_width_mm: 58,
       printable_width_mm: 48,
       printer_page_mode: 'sheet',
-      printer_margin_mm: 1.5,
-      printer_margin_top_mm: 1.5,
-      printer_margin_right_mm: 1.5,
-      printer_margin_bottom_mm: 2,
-      printer_margin_left_mm: 1.5,
+      printer_margin_mm: 0.5,
+      printer_margin_top_mm: 0.5,
+      printer_margin_right_mm: 0.5,
+      printer_margin_bottom_mm: 1,
+      printer_margin_left_mm: 0.5,
       printer_scale_pct: 100,
       printer_color_mode: 'dark_black',
       printer_density: 'dark',
@@ -488,6 +498,12 @@
   };
 
   window.logoutUser = function () {
+    if (state.token) {
+      fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${state.token}` },
+      }).catch(() => {});
+    }
     clearWorkspaceSnapshot();
     localStorage.setItem('pizza_logged_out', '1');
     localStorage.removeItem('pizza_token');
@@ -633,7 +649,7 @@
     if (liveSyncEventSource) return;
 
     try {
-      const es = new EventSource('/api/sync/stream');
+      const es = new EventSource(`/api/sync/stream?token=${encodeURIComponent(state.token || '')}`);
       liveSyncEventSource = es;
       es.onopen = () => {
         state.liveSyncConnected = true;
@@ -1650,6 +1666,7 @@
       customer_name: state.customerName || 'Walk-in Customer',
       customer_phone: state.customerPhone || '',
       delivery_address: state.orderType === 'delivery' ? state.deliveryAddress : null,
+      delivery_charges: state.orderType === 'delivery' ? getEffectiveDeliveryFee() : 0,
       payment_method: state.paymentMethod,
       discount: Number(state.discount) || 0,
       amount_paid: state.amountPaid !== '' ? Number(state.amountPaid) : undefined,
@@ -1676,6 +1693,7 @@
         state.lastPrintStatus = null;
         state.cart = [];
         state.discount = 0;
+        state.deliveryCharges = null;
         state.amountPaid = '';
         state.guestCount = 1;
         state.selectedKhataCustomerId = null;
@@ -3749,7 +3767,7 @@
               <img src="/uploads/branding/garagem_logo_192.png" alt="Logo" style="width: 64px; height: 64px; border-radius: 14px; border: 2px solid #fbbf24; object-fit: cover;">
               <div style="flex: 1; min-width: 0;">
                 <div style="font-size: 16px; font-weight: 800; color: #fbbf24;">GARAGEM HAM BURGER</div>
-                <div style="font-size: 12px; color: #cbd5e1;">Pizza Cafe POS &amp; Khata • v2.0</div>
+                <div style="font-size: 12px; color: #cbd5e1;">GARAGEM HAM BURGER • POS &amp; Khata</div>
                 <div style="font-size: 11px; color: #4ade80; font-weight: 700; margin-top: 3px;">★ Official Standalone App (Logo + Fullscreen)</div>
               </div>
             </div>
@@ -4122,7 +4140,7 @@
     const subtotal = state.cart.reduce((s, it) => s + it.subtotal, 0);
     const discount = Math.max(0, Number(state.discount) || 0);
     const taxable = Math.max(0, subtotal - discount);
-    const deliveryFee = state.orderType === 'delivery' ? 150 : 0;
+    const deliveryFee = getEffectiveDeliveryFee();
     const grandTotal = Math.round((taxable + deliveryFee) * 10) / 10;
     const paidInput = state.amountPaid !== '' ? Number(state.amountPaid) : grandTotal;
     const change = Math.max(0, Number((paidInput - grandTotal).toFixed(2)));
@@ -4368,7 +4386,18 @@
               <input type="number" min="0" style="width: 90px; height: 26px; text-align: right; padding: 0 6px; border: 1px solid var(--border-color); border-radius: 4px;"
                 value="${discount}" oninput="state.discount = Math.max(0, Number(this.value) || 0); renderApp();">
             </div>
-            ${state.orderType === 'delivery' ? `<div class="summary-row"><span>${t('pos_delivery_fee')}</span><span>${formatPKR(deliveryFee)}</span></div>` : ''}
+            ${
+              state.orderType === 'delivery'
+                ? `<div class="summary-row" style="align-items: center; gap: 6px;">
+                     <span>${t('pos_delivery_fee')}</span>
+                     <div style="display: flex; align-items: center; gap: 4px;">
+                       ${[0, 50, 100, 150, 200].map((fee) => `<button type="button" onclick="state.deliveryCharges = ${fee}; renderApp();" style="padding: 2px 6px; font-size: 10.5px; font-weight: 700; border-radius: 4px; border: 1px solid ${deliveryFee === fee ? '#ea580c' : 'var(--border-color)'}; background: ${deliveryFee === fee ? '#fff7ed' : '#fff'}; color: ${deliveryFee === fee ? '#ea580c' : '#475569'}; cursor: pointer;">${fee === 0 ? 'Free' : fee}</button>`).join('')}
+                       <input type="number" min="0" style="width: 68px; height: 26px; text-align: right; padding: 0 6px; border: 1px solid var(--border-color); border-radius: 4px; font-weight: 700;"
+                         value="${deliveryFee}" oninput="state.deliveryCharges = Math.max(0, Number(this.value) || 0); renderApp();">
+                     </div>
+                   </div>`
+                : ''
+            }
             <div class="summary-row bold"><span>${t('pos_grand_total')}</span><span class="val-orange">${formatPKR(grandTotal)}</span></div>
 
             <div class="payment-method-selector">
@@ -4481,7 +4510,7 @@
         <!-- Admin Menu Sub-Tabs -->
         <div class="subtabs-bar">
           <button class="subtab-btn ${state.adminMenuTab === 'table' ? 'active' : ''}" onclick="state.adminMenuTab = 'table'; renderApp();">📋 Admin Menu Management Table</button>
-          <button class="subtab-btn ${state.adminMenuTab === 'board' ? 'active' : ''}" onclick="state.adminMenuTab = 'board'; renderApp();">✨ Black & Gold Menu Preview</button>
+          <button class="subtab-btn ${state.adminMenuTab === 'board' ? 'active' : ''}" onclick="state.adminMenuTab = 'board'; renderApp();">Menu Preview</button>
           <button class="subtab-btn ${state.adminMenuTab === 'categories' ? 'active' : ''}" onclick="state.adminMenuTab = 'categories'; renderApp();">🏷️ Manage Categories</button>
           <button class="subtab-btn ${state.adminMenuTab === 'history' ? 'active' : ''}" onclick="state.adminMenuTab = 'history'; renderApp();">📜 Price Audit History (${state.priceHistory.length})</button>
         </div>
@@ -5078,7 +5107,7 @@
           </div>
 
           <div class="card-box">
-            <h3 class="card-title">🚀 ${t('dash_quick_action')}</h3>
+            <h3 class="card-title">${t('dash_quick_action')}</h3>
             <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 14px;">
               <button class="btn-primary" onclick="navigateTo('pos')">🛒 Open POS Billing Counter</button>
               <button class="btn-gold" style="padding: 9px 16px;" onclick="navigateTo('menu_gallery')">🖼️ ${t('view_restaurant_menu')}</button>
@@ -6414,8 +6443,8 @@
               <div style="font-size: 12px; color: var(--text-muted);">One-click setup for common thermal rolls & full A4 printers</div>
             </div>
             <div class="printer-option-pills">
-              <button type="button" class="printer-pill-btn ${cfg.pageMode !== 'thermal_roll' && cfg.autoFitHeight ? 'active' : ''}" onclick="applyPrinterPreset('auto_compact')">✨ 1-Page Safe Auto Save (Recommended)</button>
-              <button type="button" class="printer-pill-btn" onclick="applyPrinterPreset('thermal_58_dark')">🔥 58mm POS-58 (No Cut / Exact Fit)</button>
+              <button type="button" class="printer-pill-btn ${cfg.pageMode !== 'thermal_roll' && cfg.autoFitHeight ? 'active' : ''}" onclick="applyPrinterPreset('auto_compact')">1-Page Auto Fit (Recommended)</button>
+              <button type="button" class="printer-pill-btn" onclick="applyPrinterPreset('thermal_58_dark')">58mm POS-58 (No Cut / Exact Fit)</button>
               <button type="button" class="printer-pill-btn" onclick="applyPrinterPreset('thermal_80_bold')">🧾 80mm Wide Counter</button>
               <button type="button" class="printer-pill-btn" onclick="applyPrinterPreset('a4_color')">📄 A4 Color Invoice</button>
             </div>
@@ -7560,7 +7589,7 @@
 
             <form onsubmit="saveSettingsForm(event)" style="display: flex; flex-direction: column; gap: 10px;">
               <div><label class="form-label">Menu Branding Name</label><input class="form-control" name="menu_brand_name" value="${escHtml(s.menu_brand_name || 'GARAGEM HAM BURGER')}" required></div>
-              <div><label class="form-label">Legal / Software Header Name</label><input class="form-control" name="cafe_name" value="${escHtml(s.cafe_name || 'PIZZA CAFE & RESTAURANT')}" required></div>
+              <div><label class="form-label">Legal / Software Header Name</label><input class="form-control" name="cafe_name" value="${escHtml(s.cafe_name || 'GARAGEM HAM BURGER')}" required></div>
               <div><label class="form-label">Menu Tagline</label><input class="form-control" name="menu_brand_tagline" value="${escHtml(s.menu_brand_tagline || '')}"></div>
               <div><label class="form-label">Address</label><input class="form-control" name="address" value="${escHtml(s.address || '')}"></div>
               <div><label class="form-label">Phone</label><input class="form-control" name="phone" value="${escHtml(s.phone || '')}"></div>
@@ -9173,7 +9202,7 @@
       const ctx = state.khataPickerContext || { mode: 'pos', orderId: null };
       const billAmt = ctx.mode === 'receipt_order' && state.currentReceipt
         ? state.currentReceipt.grand_total
-        : formatPKR(Math.round((Math.max(0, state.cart.reduce((s, it) => s + it.subtotal, 0) - Math.max(0, Number(state.discount) || 0)) + (state.orderType === 'delivery' ? 150 : 0)) * 10) / 10);
+        : formatPKR(Math.round((Math.max(0, state.cart.reduce((s, it) => s + it.subtotal, 0) - Math.max(0, Number(state.discount) || 0)) + getEffectiveDeliveryFee()) * 10) / 10);
       const hasActionableBill = ctx.mode === 'receipt_order' || state.cart.length > 0;
 
       return `

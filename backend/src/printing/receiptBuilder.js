@@ -131,10 +131,10 @@ export function resolveReceiptMargins(settings = {}) {
     return Number.isFinite(n) ? n : def;
   };
   const clampMm = (val, max, def) => Math.max(0, Math.min(max, finiteOr(val, def)));
-  const sideFallback = clampMm(s.printer_margin_mm, 20, 1.5);
-  const bottomFallback = clampMm(s.printer_bottom_padding_mm, 25, 2);
+  const sideFallback = clampMm(s.printer_margin_mm, 20, 0.5);
+  const bottomFallback = clampMm(s.printer_bottom_padding_mm, 25, 1);
   return {
-    top: clampMm(s.printer_margin_top_mm, 25, 1.5),
+    top: clampMm(s.printer_margin_top_mm, 25, 0.5),
     right: clampMm(s.printer_margin_right_mm, 20, sideFallback),
     bottom: clampMm(s.printer_margin_bottom_mm, 25, bottomFallback),
     left: clampMm(s.printer_margin_left_mm, 20, sideFallback),
@@ -482,20 +482,20 @@ export function getStandalonePrintCssText(paperWidthMm = 58, printableWidthMm = 
       margin: 0 !important;
       padding: 0 !important;
       background: #ffffff !important;
-      width: ${safePaper}mm !important;
+      width: 100% !important;
       font-family: 'Courier New', Consolas, monospace;
     }
     #printable-receipt-standalone, .tr-receipt {
-      width: ${safePrintable}mm !important;
+      width: 100% !important;
       max-width: ${safePrintable}mm !important;
-      margin: 0 auto !important;
-      padding: var(--pr-pad-top, 1.5mm) var(--pr-pad-right, 1.5mm) var(--pr-pad-bottom, var(--pr-bottom-pad, 2mm)) var(--pr-pad-left, 1.5mm) !important;
+      margin: 0 !important;
+      padding: var(--pr-pad-top, 0.5mm) var(--pr-pad-right, 0.5mm) var(--pr-pad-bottom, var(--pr-bottom-pad, 1mm)) var(--pr-pad-left, 0.5mm) !important;
       background: #ffffff !important;
       color: #000000 !important;
       font-family: 'Courier New', Consolas, monospace;
       font-size: var(--pr-font-size, 10.5px);
       font-weight: var(--pr-font-weight, 800);
-      line-height: 1.24;
+      line-height: 1.22;
       zoom: var(--pr-scale, 1);
     }
     .tr-dup-banner { text-align: center; font-weight: 900; border-top: 1px dashed #000; border-bottom: 1px dashed #000; padding: 2px 0; margin-bottom: 3px; font-size: 10px; }
@@ -518,7 +518,8 @@ export function getStandalonePrintCssText(paperWidthMm = 58, printableWidthMm = 
     .tr-col-total { min-width: 44px; text-align: right; white-space: nowrap; flex-shrink: 0; font-weight: 900; }
     .tr-deal-sub { font-size: 8.5px; padding-left: 5px; line-height: 1.15; }
     .tr-urdu-line { font-family: 'Tahoma', 'Arial', sans-serif; font-size: 9.5px; text-align: right; line-height: 1.25; }
-    .tr-grand-row { display: flex; justify-content: space-between; font-size: 13px; font-weight: 900; padding: 1px 0; }
+    .tr-grand-row { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; font-size: 11.5px; font-weight: 900; padding: 1px 0; white-space: nowrap; }
+    .tr-grand-row span { white-space: nowrap; }
     .tr-urdu-box { font-family: 'Tahoma', 'Arial', sans-serif; font-size: 10px; line-height: 1.35; }
     .tr-urdu-row { display: flex; justify-content: space-between; gap: 6px; }
     .tr-urdu-thanks { text-align: center; font-weight: 700; margin-top: 3px; }
